@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Asistencia Automática</title>
+<style>
+body { font-family: Arial, sans-serif; background:#f5f7fa; margin:0; padding:0; }
+header { background:#004aad; color:white; padding:15px; text-align:center; }
+main { display:flex; flex-direction:column; align-items:center; padding:20px; }
+video { border-radius:8px; background:black; width:400px; height:300px; }
+table { border-collapse: collapse; width:90%; max-width:800px; margin-top:20px; }
+th, td { border:1px solid #ccc; padding:8px; text-align:left; }
+th { background:#004aad; color:white; }
+button { margin-top:10px; padding:8px 12px; border:none; border-radius:6px; background:#004aad; color:white; cursor:pointer; }
+button:hover { background:#00337a; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Control de Asistencia Automático</h1>
+  <p>Reconocimiento facial con Teachable Machine</p>
+</header>
+<main>
+  <video id="webcam" autoplay playsinline></video>
+  <p id="status">Cargando modelo...</p>
+
+  <table>
+    <thead>
+      <tr><th>Nombre</th><th>Rol</th><th>Fecha</th><th>Hora</th></tr>
+    </thead>
+    <tbody id="attendanceTable">
+    </tbody>
+  </table>
+  <button id="clearBtn">🗑️ Borrar registros</button>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image"></script>
+<script>
+const MODEL_URL = "https://teachablemachine.withgoogle.com/models/OgxneWgko/";
+let model, maxPredictions;
+let lastMarked = {};
+const DEBOUNCE_TIME = 60000; // 1 minuto entre registros del mismo
+
+async function init() {
+  document.getElementById("status").innerText = "Cargando modelo...";
+  model = await tmImage.load(MODEL_URL + "model.json", MODEL_URL + "metadata.json");
+  maxPredictions = model.getTotalClasses();
+
+  const video = document.getElementById("webcam");
+  const stream = await navigator.mediaDevices.getUserMedia({ video:true });
+  video.srcObject = stream;
+  await video.play();
+
+  document.getElementById("status").innerText = "Modelo listo. Apunta tu rostro a la cámara.";
+  predictLoop();
+  updateTable();
+}
+
+async function predictLoop() {
+  const video = document.getElementById("webcam");
+  const predictions = await model.predict(video);
+
+  let best = predictions.reduce((a,b) => a.probability > b.probability ? a : b);
+  if(best.probability > 0.85) markAttendance(best.className);
+
+  requestAnimationFrame(predictLoop);
+}
+
+function markAttendance(label) {
+  const now = Date.now();
+  if(lastMarked[label] && now - lastMarked[label] < DEBOUNCE_TIME) return;
+  lastMarked[label] = now;
+
+  // Aquí usamos el nombre tal cual el modelo devuelve
+  const name = label;
+  // Determinar rol según nombre o etiqueta (puedes personalizar)
+  const role = label.toLowerCase().includes("prof") ? "Docente" : "Estudiante";
+
+  const fechaObj = new Date();
+  const fecha = fechaObj.toLocaleDateString();
+  const hora = fechaObj.toLocaleTimeString();
+
+  const entry = { name, role, fecha, hora };
+  let data = JSON.parse(localStorage.getItem("asistencia_records") || "[]");
+  data.push(entry);
+  localStorage.setItem("asistencia_records", JSON.stringify(data));
+  updateTable();
+}
+
+function updateTable() {
+  const table = document.getElementById("attendanceTable");
+  const data = JSON.parse(localStorage.getItem("asistencia_records") || "[]");
+  table.innerHTML = "";
+  data.slice().reverse().forEach(entry => {
+    const row = table.insertRow();
+    row.insertCell(0).innerText = entry.name;
+    row.insertCell(1).innerText = entry.role;
+    row.insertCell(2).innerText = entry.fecha;
+    row.insertCell(3).innerText = entry.hora;
+  });
+}
+
+document.getElementById("clearBtn").addEventListener("click", () => {
+  if(confirm("¿Borrar todos los registros?")) {
+    localStorage.removeItem("asistencia_records");
+    updateTable();
+  }
+});
+
+init();
+</script>
+</body>
+</html>
